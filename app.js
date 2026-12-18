@@ -59,8 +59,8 @@ for (const p of P) {
 for (const p of P) for (const l of p.llocs) {
   if (l.barca) L.polyline([[p.llocs.find(x => x.nom === 'Maligne Lake')?.lat ?? p.lat, p.llocs.find(x => x.nom === 'Maligne Lake')?.lon ?? p.lon], [l.lat, l.lon]], { color: '#fff', weight: 3, dashArray: '6 6' }).addTo(map);
   if (l.amaga) continue;
-  L.marker([l.lat, l.lon], { icon: L.divIcon({ className: '', html: '<div class="sub"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), zIndexOffset: 500, title: l.nom })
-    .bindTooltip(esc(l.nom), { className: 'lbl', direction: 'top', offset: [0, -8] }).on('click', () => obre(p.n)).addTo(map);
+  L.marker([l.lat, l.lon], { icon: L.divIcon({ className: '', html: '<div class="sub"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 500, title: l.nom })
+    .bindTooltip(esc(l.nom), { className: 'lbl', direction: 'top', offset: [0, -8] }).on('click', () => obreLloc(p.n, l.nom)).addTo(map);
 }
 const capaFotos = L.layerGroup().addTo(map);
 
@@ -69,6 +69,7 @@ const url = f => { if (!urls.has(f.id + 't')) urls.set(f.id + 't', URL.createObj
 const urlGran = f => { if (!urls.has(f.id)) urls.set(f.id, URL.createObjectURL(f.blob)); return urls.get(f.id); };
 const deParada = n => fotos.filter(f => f.parada === n).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
 const dePunt = id => fotos.filter(f => f.punt === id);
+const deLloc = (n, nom) => fotos.filter(f => f.parada === n && f.lloc === nom).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
 const icCam = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></svg>';
 
 function llista() {
@@ -106,7 +107,7 @@ function obre(n, vola = true) {
     <h2><span class="num">${p.n}</span>${esc(p.nom)}</h2>
     <p class="meta"><b>${esc(p.dies)}</b> · ${esc(p.durada)}</p>
     <p class="desc">${esc(p.descripcio)}</p>
-    ${p.llocs.length ? `<ul class="acts">${p.llocs.map(l => `<li>${esc(l.nom)}</li>`).join('')}</ul>` : ''}
+    ${p.llocs.length ? `<ul class="acts">${p.llocs.map(l => `<li><button class="chip" data-l="${esc(l.nom)}">${esc(l.nom)} <span>${deLloc(p.n, l.nom).length || ''}</span></button></li>`).join('')}</ul>` : ''}
     ${galeria(fs)}
     <div class="drop" id="drop">${fs.length ? '' : '<div>Encara no hi ha fotos d\'aquesta parada.</div>'}Arrossega-les aquí o<br><button class="btn pri" id="dAfegeix">${icCam}Afegeix fotos a ${esc(p.nom)}</button></div>
     <div class="nav">${i > 0 ? `<button class="btn" data-ves="${P[i - 1].n}">← ${P[i - 1].n}. ${esc(P[i - 1].nom)}</button>` : '<span></span>'}${i < P.length - 1 ? `<button class="btn" data-ves="${P[i + 1].n}">${P[i + 1].n}. ${esc(P[i + 1].nom)} →</button>` : ''}</div>
@@ -116,6 +117,24 @@ function obre(n, vola = true) {
   zonaDrop({ parada: n });
   marca(n);
   if (vola) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 11), { duration: 1.2 });
+}
+function obreLloc(n, nom) {
+  const p = P.find(x => x.n === n), l = p.llocs.find(x => x.nom === nom); if (!l) return;
+  actiu = { tipus: 'lloc', n, nom };
+  const fs = deLloc(n, nom);
+  $('detall').innerHTML = `
+    <div class="top"><button class="btn" id="dTorna"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 5l-7 7 7 7"/></svg>${p.n}. ${esc(p.nom)}</button><span class="meta">${esc(p.regio)}</span></div>
+    <h2><span class="subgran"></span>${esc(l.nom)}</h2>
+    <p class="meta">Dins de la parada ${p.n} · ${esc(p.nom)} · <b>${esc(p.dies)}</b></p>
+    ${galeria(fs)}
+    <div class="drop" id="drop">${fs.length ? '' : '<div>Encara no hi ha fotos d\'aquest lloc.</div>'}Arrossega-les aquí o<br><button class="btn pri" id="dAfegeix">${icCam}Afegeix fotos a ${esc(l.nom)}</button></div>
+    <div class="nav"><button class="btn" id="dTorna3">← Tornar a ${esc(p.nom)}</button></div><div style="height:24px"></div>`;
+  mostraDetall(fs);
+  $('dTorna').onclick = $('dTorna3').onclick = () => obre(n);
+  $('dAfegeix').onclick = () => tria({ parada: n, lloc: nom });
+  zonaDrop({ parada: n, lloc: nom });
+  marca(null);
+  map.flyTo([l.lat, l.lon], Math.max(map.getZoom(), 14), { duration: 1.2 });
 }
 function obrePunt(id) {
   const q = punts.find(x => x.id === id); if (!q) return; actiu = { tipus: 'punt', id };
@@ -139,10 +158,11 @@ function mostraDetall(fs) {
   $('cos').style.display = 'none'; $('detall').classList.add('on'); $('detall').scrollTop = 0; $('panel').classList.add('gran');
   $('dTorna').onclick = torna;
   $('detall').querySelectorAll('[data-ves]').forEach(b => b.onclick = () => obre(+b.dataset.ves));
+  $('detall').querySelectorAll('[data-l]').forEach(b => b.onclick = () => obreLloc(actiu.n, b.dataset.l));
   $('detall').querySelectorAll('.galeria button').forEach(b => b.onclick = () => visor(fs, +b.dataset.i));
 }
 function torna() { actiu = null; $('detall').classList.remove('on'); $('cos').style.display = ''; $('panel').classList.remove('gran'); marca(null); map.flyToBounds(bounds, { padding: [30, 30], duration: 1 }); }
-function refresca() { llista(); if (actiu?.tipus === 'parada') obre(actiu.n, false); else if (actiu?.tipus === 'punt') obrePunt(actiu.id); }
+function refresca() { llista(); if (actiu?.tipus === 'parada') obre(actiu.n, false); else if (actiu?.tipus === 'lloc') obreLloc(actiu.n, actiu.nom); else if (actiu?.tipus === 'punt') obrePunt(actiu.id); }
 
 function zonaDrop(d) {
   const z = $('drop');
@@ -167,7 +187,7 @@ async function redueix(file, max) {
 }
 function mesProper(lat, lon) {
   let best = null;
-  for (const p of P) for (const q of [p, ...p.llocs]) { const d = km([lat, lon], [q.lat, q.lon]); if (!best || d < best.d) best = { p, d }; }
+  for (const p of P) for (const q of [p, ...p.llocs]) { const d = km([lat, lon], [q.lat, q.lon]); if (!best || d < best.d) best = { p, d, lloc: q === p ? null : q.nom }; }
   return best;
 }
 function trams(lat, lon) { // entre quines parades queda un punt
@@ -188,11 +208,11 @@ async function afegeix(files, d) {
       try { gps = await exifr.gps(file); } catch (_) { }
       try { const ex = await exifr.parse(file, ['DateTimeOriginal']); if (ex?.DateTimeOriginal) data = new Date(ex.DateTimeOriginal).toISOString(); } catch (_) { }
       const f = { id: crypto.randomUUID(), nom: file.name, data, lat: gps?.latitude ?? null, lon: gps?.longitude ?? null, parada: null, punt: null, afegida: Date.now() };
-      if (d?.parada) f.parada = d.parada;
+      if (d?.parada) { f.parada = d.parada; if (d.lloc) f.lloc = d.lloc; }
       else if (d?.punt) f.punt = d.punt;
       else if (f.lat != null) {
         const m = mesProper(f.lat, f.lon);
-        if (m.d < 12) f.parada = m.p.n;
+        if (m.d < 12) { f.parada = m.p.n; if (m.lloc && m.d < 3) f.lloc = m.lloc; }
         else { // foto feta pel camí: crea (o reaprofita) un punt a prop
           let q = punts.find(q => km([q.lat, q.lon], [f.lat, f.lon]) < 3);
           if (!q) { q = { id: crypto.randomUUID(), nom: 'Pel camí', lat: f.lat, lon: f.lon, entre: trams(f.lat, f.lon) }; punts.push(q); await DB.posa('punts', q); }
@@ -226,7 +246,7 @@ let vl = [], vi = 0;
 function visor(l, i) { vl = l; vi = i; pinta(); $('visor').classList.add('on'); $('vTanca').focus(); }
 function pinta() {
   const f = vl[vi]; $('vImg').src = urlGran(f);
-  const lloc = f.parada ? P.find(p => p.n === f.parada).nom : punts.find(q => q.id === f.punt)?.nom;
+  const lloc = f.parada ? (f.lloc ? f.lloc + ' · ' : '') + P.find(p => p.n === f.parada).nom : punts.find(q => q.id === f.punt)?.nom;
   $('vTxt').textContent = `${vi + 1} / ${vl.length} · ${lloc || ''}${f.data ? ' · ' + new Date(f.data).toLocaleDateString('ca', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}`;
 }
 const mou = k => { vi = (vi + k + vl.length) % vl.length; pinta(); };

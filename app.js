@@ -56,6 +56,12 @@ for (const p of P) {
     .bindTooltip(esc(p.nom), { className: 'lbl', direction: 'top', offset: [0, -16] })
     .on('click', () => obre(p.n)).addTo(map);
 }
+for (const p of P) for (const l of p.llocs) {
+  if (l.barca) L.polyline([[p.llocs.find(x => x.nom === 'Maligne Lake')?.lat ?? p.lat, p.llocs.find(x => x.nom === 'Maligne Lake')?.lon ?? p.lon], [l.lat, l.lon]], { color: '#fff', weight: 3, dashArray: '6 6' }).addTo(map);
+  if (l.amaga) continue;
+  L.marker([l.lat, l.lon], { icon: L.divIcon({ className: '', html: '<div class="sub"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), zIndexOffset: 500, title: l.nom })
+    .bindTooltip(esc(l.nom), { className: 'lbl', direction: 'top', offset: [0, -8] }).on('click', () => obre(p.n)).addTo(map);
+}
 const capaFotos = L.layerGroup().addTo(map);
 
 // ---------------- llistat ----------------
@@ -70,7 +76,7 @@ function llista() {
   for (const p of P) {
     if (p.regio !== reg) { reg = p.regio; h += `<div class="regio">${esc(reg)}</div>`; }
     const fs = deParada(p.n);
-    h += `<button class="par" data-n="${p.n}"><span class="num">${p.n}</span><span><span class="nom">${esc(p.nom)}</span>${p.dies ? `<small>${esc(p.dies)}</small>` : ''}</span>
+    h += `<button class="par" data-n="${p.n}"><span class="num">${p.n}</span><span><span class="nom">${esc(p.nom)}</span>${p.dies ? `<small>${esc(p.dies)} · ${esc(p.durada)}</small>` : ''}</span>
       ${fs.length ? `<span class="thumbs">${fs.slice(0, 2).map(f => `<img src="${url(f)}" alt="">`).join('')}</span>` : ''}</button>`;
   }
   if (punts.length) {
@@ -98,8 +104,9 @@ function obre(n, vola = true) {
   $('detall').innerHTML = `
     <div class="top"><button class="btn" id="dTorna"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 5l-7 7 7 7"/></svg>Tota la ruta</button><span class="meta">${esc(p.regio)}</span></div>
     <h2><span class="num">${p.n}</span>${esc(p.nom)}</h2>
-    <p class="meta">${p.dies ? esc(p.dies) : '<span class="buit">Dates per afegir</span>'}</p>
-    ${p.activitats.length ? `<ul class="acts">${p.activitats.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+    <p class="meta"><b>${esc(p.dies)}</b> · ${esc(p.durada)}</p>
+    <p class="desc">${esc(p.descripcio)}</p>
+    ${p.llocs.length ? `<ul class="acts">${p.llocs.map(l => `<li>${esc(l.nom)}</li>`).join('')}</ul>` : ''}
     ${galeria(fs)}
     <div class="drop" id="drop">${fs.length ? '' : '<div>Encara no hi ha fotos d\'aquesta parada.</div>'}Arrossega-les aquí o<br><button class="btn pri" id="dAfegeix">${icCam}Afegeix fotos a ${esc(p.nom)}</button></div>
     <div class="nav">${i > 0 ? `<button class="btn" data-ves="${P[i - 1].n}">← ${P[i - 1].n}. ${esc(P[i - 1].nom)}</button>` : '<span></span>'}${i < P.length - 1 ? `<button class="btn" data-ves="${P[i + 1].n}">${P[i + 1].n}. ${esc(P[i + 1].nom)} →</button>` : ''}</div>
@@ -160,14 +167,14 @@ async function redueix(file, max) {
 }
 function mesProper(lat, lon) {
   let best = null;
-  for (const p of P) { const d = km([lat, lon], [p.lat, p.lon]); if (!best || d < best.d) best = { p, d }; }
+  for (const p of P) for (const q of [p, ...p.llocs]) { const d = km([lat, lon], [q.lat, q.lon]); if (!best || d < best.d) best = { p, d }; }
   return best;
 }
 function trams(lat, lon) { // entre quines parades queda un punt
   let best = null;
   for (const f of R) for (const c of f.c) { const d = km([lat, lon], c); if (!best || d < best.d) best = { f, d }; }
   const a = P.find(p => p.n === best.f.de), b = P.find(p => p.n === best.f.a);
-  return `Entre ${a.n}. ${a.nom} i ${b.n}. ${b.nom}`;
+  return a.n === b.n ? `A la zona de ${a.n}. ${a.nom}` : `Entre ${a.n}. ${a.nom} i ${b.n}. ${b.nom}`;
 }
 
 async function afegeix(files, d) {

@@ -6,7 +6,7 @@
 //  Important: mantén les cometes "..." i les comes; és format JSON.
 // =====================================================================
 window.VIATGE = {
-  "titol": "ROCKIES, CANADÀ",
+  "titol": "CANADÀ, ROCKIES",
   "subtitol": "Estiu 2023",
   "parades": [
     {

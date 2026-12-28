@@ -243,19 +243,75 @@ $('fPunt').onsubmit = async () => {
 
 // ---------------- visor ----------------
 let vl = [], vi = 0;
-function visor(l, i) { vl = l; vi = i; pinta(); $('visor').classList.add('on'); $('vTanca').focus(); }
+function visor(l, i) { vl = [...l]; vi = i; $('visor').classList.add('on'); pinta(); $('vTanca').focus(); }
 function pinta() {
-  const f = vl[vi]; $('vImg').src = urlGran(f);
-  const lloc = f.parada ? (f.lloc ? f.lloc + ' · ' : '') + P.find(p => p.n === f.parada).nom : punts.find(q => q.id === f.punt)?.nom;
+  const f = vl[vi]; $('vImg').src = urlGran(f); posaZoom(1, 0, 0);
+  const nomP = P.find(p => p.n === f.parada)?.nom;
+  const lloc = f.parada ? (f.lloc && f.lloc !== nomP ? f.lloc + ' · ' : '') + nomP : punts.find(q => q.id === f.punt)?.nom;
   $('vTxt').textContent = `${vi + 1} / ${vl.length} · ${lloc || ''}${f.data ? ' · ' + new Date(f.data).toLocaleDateString('ca', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}`;
 }
 const mou = k => { vi = (vi + k + vl.length) % vl.length; pinta(); };
 $('vAnt').onclick = () => mou(-1); $('vSeg').onclick = () => mou(1);
 $('vTanca').onclick = () => $('visor').classList.remove('on');
 $('vEsb').onclick = async () => {
+  if (!confirm('Vols esborrar aquesta foto?')) return;
   const f = vl[vi]; await DB.treu('fotos', f.id); fotos = fotos.filter(x => x.id !== f.id); vl.splice(vi, 1);
   if (!vl.length) $('visor').classList.remove('on'); else { vi = Math.min(vi, vl.length - 1); pinta(); }
   refresca();
+};
+// zoom: pinça amb dos dits, doble toc, roda del ratolí o botons + i −; amb un dit s'arrossega o es passa de foto
+const fig = document.querySelector('#visor .fig'), dits = new Map();
+let zk = 1, zx = 0, zy = 0, gest = null, tocAnt = null;
+function posaZoom(k, x, y) {
+  zk = Math.min(6, Math.max(1, k));
+  const im = $('vImg'), w = fig.clientWidth || 1, h = fig.clientHeight || 1, r = Math.min(w / (im.naturalWidth || w), h / (im.naturalHeight || h));
+  const mx = Math.max(0, (im.naturalWidth * r * zk - w) / 2), my = Math.max(0, (im.naturalHeight * r * zk - h) / 2);
+  zx = Math.min(mx, Math.max(-mx, x)); zy = Math.min(my, Math.max(-my, y));
+  im.style.transform = `translate(${zx}px,${zy}px) scale(${zk})`;
+  fig.classList.toggle('zoom', zk > 1);
+}
+function zoomA(k, cx, cy) { // manté fix el punt de la foto que hi ha sota (cx, cy)
+  const b = fig.getBoundingClientRect(), px = cx - b.left - b.width / 2, py = cy - b.top - b.height / 2;
+  k = Math.min(6, Math.max(1, k)); posaZoom(k, px - (px - zx) * k / zk, py - (py - zy) * k / zk);
+}
+const alCentre = m => { const b = fig.getBoundingClientRect(); zoomA(zk * m, b.left + b.width / 2, b.top + b.height / 2); };
+$('vMes').onclick = () => alCentre(1.6); $('vMenys').onclick = () => alCentre(1 / 1.6);
+fig.addEventListener('wheel', e => { e.preventDefault(); zoomA(zk * Math.exp(-e.deltaY / 300), e.clientX, e.clientY); }, { passive: false });
+const mesura = () => { const [a, b] = [...dits.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+fig.addEventListener('pointerdown', e => {
+  try { fig.setPointerCapture(e.pointerId); } catch (_) { }
+  dits.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (dits.size === 1) gest = { x: e.clientX, y: e.clientY, pinca: false };
+  else if (dits.size === 2) gest = { ...mesura(), pinca: true };
+});
+fig.addEventListener('pointermove', e => {
+  const a = dits.get(e.pointerId); if (!a) return;
+  const dx = e.clientX - a.x, dy = e.clientY - a.y; a.x = e.clientX; a.y = e.clientY;
+  if (dits.size === 2) { const m = mesura(); posaZoom(zk, zx + m.x - gest.x, zy + m.y - gest.y); zoomA(zk * m.d / gest.d, m.x, m.y); gest = { ...m, pinca: true }; }
+  else if (zk > 1) posaZoom(zk, zx + dx, zy + dy);
+});
+const deixa = e => {
+  if (!dits.delete(e.pointerId) || dits.size || !gest || gest.pinca || e.type === 'pointercancel') return;
+  const dx = e.clientX - gest.x, dy = e.clientY - gest.y, ara = Date.now();
+  if (Math.hypot(dx, dy) < 10) {
+    if (tocAnt && ara - tocAnt.t < 320 && Math.hypot(e.clientX - tocAnt.x, e.clientY - tocAnt.y) < 40) { zoomA(zk > 1 ? 1 : 2.5, e.clientX, e.clientY); tocAnt = null; }
+    else tocAnt = { t: ara, x: e.clientX, y: e.clientY };
+  } else if (zk === 1 && vl.length > 1 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) mou(dx < 0 ? 1 : -1);
+};
+fig.addEventListener('pointerup', deixa); fig.addEventListener('pointercancel', deixa);
+addEventListener('resize', () => posaZoom(zk, zx, zy));
+
+// descàrrega: a l'iPhone obre el menú de compartir («Desa la imatge»); a la resta, baixa el fitxer
+$('vBaixa').onclick = async () => {
+  const f = vl[vi], nom = (f.nom || 'foto').replace(/\.[^.]+$/, '') + '.jpg';
+  const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  if (iOS) {
+    const file = new File([f.blob], nom, { type: 'image/jpeg' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+  }
+  const a = document.createElement('a'); a.href = urlGran(f); a.download = nom; document.body.append(a); a.click(); a.remove();
 };
 addEventListener('keydown', e => {
   if (!$('visor').classList.contains('on')) return;

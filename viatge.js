@@ -2,7 +2,7 @@
 //  DADES DEL VIATGE: aquest és el fitxer que pots editar.
 //  Cada parada té: nom, dies, durada, descripcio i "llocs" (punts petits
 //  dins la parada; "ruta": true vol dir que hi vam anar amb l'autocaravana).
-//  Els mapes per imprimir també llegeixen aquest fitxer.
+//  Els mapes per imprimir NO llegeixen aquest fitxer (usen data/parades_impres.json).
 //  Important: mantén les cometes "..." i les comes; és format JSON.
 // =====================================================================
 window.VIATGE = {
@@ -26,10 +26,11 @@ window.VIATGE = {
       ]
     },
     {
-      "n": 3, "nom": "Lake Louise", "regio": "Alberta", "lat": 51.4166, "lon": -116.2160, "lbl": "l",
+      "n": 3, "nom": "Lake Louise", "regio": "Alberta", "lat": 51.4254, "lon": -116.1772, "lbl": "l",
       "dies": "7 d'agost", "durada": "1 dia",
       "descripcio": "Al matí, Lake Louise i excursió al Lake Agnes i al Big Beehive, amb vistes sobre el Lake Louise. A la tarda, Moraine Lake.",
       "llocs": [
+        { "nom": "Lake Louise", "lat": 51.4166, "lon": -116.2160, "ruta": true, "lbl": "r" },
         { "nom": "Lake Agnes", "lat": 51.4167, "lon": -116.2427, "ruta": false, "lbl": "l" },
         { "nom": "Big Beehive", "lat": 51.4199, "lon": -116.2369, "ruta": false, "lbl": "u" },
         { "nom": "Moraine Lake", "lat": 51.3226, "lon": -116.1830, "ruta": true, "lbl": "r" }
@@ -56,18 +57,16 @@ window.VIATGE = {
       ]
     },
     {
-      "n": 6, "nom": "Mount Robson", "regio": "Colòmbia Britànica", "lat": 53.0335, "lon": -119.2280, "lbl": "r",
+      "n": 6, "nom": "Mount Robson (ràfting)", "regio": "Colòmbia Britànica", "lat": 53.0335, "lon": -119.2280, "lbl": "r",
       "dies": "10 d'agost", "durada": "1 dia",
       "descripcio": "Creuem a la Colòmbia Britànica i fem ràfting pel riu Fraser amb Mount Robson Whitewater Rafting, als peus del Mount Robson, el cim més alt de les Rocoses canadenques.",
       "llocs": []
     },
     {
-      "n": 7, "nom": "Wells Gray", "regio": "Colòmbia Britànica", "lat": 51.9545, "lon": -120.1777, "lbl": "r",
+      "n": 7, "nom": "Helmcken Falls", "regio": "Colòmbia Britànica", "lat": 51.9545, "lon": -120.1777, "lbl": "r",
       "dies": "11 d'agost", "durada": "1 dia",
       "descripcio": "Al matí, excursió a les Helmcken Falls, una cascada de 141 metres al parc provincial de Wells Gray.",
-      "llocs": [
-        { "nom": "Helmcken Falls", "lat": 51.9545, "lon": -120.1777, "ruta": false, "amaga": true }
-      ]
+      "llocs": []
     },
     {
       "n": 8, "nom": "Whistler", "regio": "Colòmbia Britànica", "lat": 50.1163, "lon": -122.9574, "lbl": "r",
@@ -76,10 +75,11 @@ window.VIATGE = {
       "llocs": []
     },
     {
-      "n": 9, "nom": "Tofino i Pacific Rim", "regio": "Colòmbia Britànica", "lat": 49.1530, "lon": -125.9066, "lbl": "r",
+      "n": 9, "nom": "Costa de l'illa de Vancouver", "regio": "Colòmbia Britànica", "lat": 49.0895, "lon": -125.8245, "lbl": "r",
       "dies": "13 i 14 d'agost", "durada": "2 dies",
       "descripcio": "El dia 13 creuem amb ferri a l'illa de Vancouver. El 14 al matí sortim a veure balenes des de Tofino; a la tarda visitem Ucluelet i acabem el dia amb la posta de sol en una platja del Pacific Rim.",
       "llocs": [
+        { "nom": "Tofino (balenes)", "lat": 49.1530, "lon": -125.9066, "ruta": true, "lbl": "r" },
         { "nom": "Ucluelet", "lat": 48.9420, "lon": -125.5463, "ruta": true, "lbl": "r" },
         { "nom": "Pacific Rim · Long Beach", "lat": 49.0420, "lon": -125.7000, "ruta": true, "lbl": "r" }
       ]
@@ -94,9 +94,7 @@ window.VIATGE = {
       "n": 11, "nom": "Vancouver", "regio": "Colòmbia Britànica", "lat": 49.2827, "lon": -123.1207, "lbl": "r",
       "dies": "16 al 19 d'agost", "durada": "4 dies",
       "descripcio": "El 16 tornem amb ferri a Vancouver i retornem l'autocaravana. El 17 visitem la ciutat, el Rogers Arena (l'estadi d'hoquei sobre gel dels Vancouver Canucks) i la torre Vancouver Lookout, i sopem en un italià. El 18, esmorzar americà i passeig per l'Stanley Park. El 19, vol de tornada a Barcelona.",
-      "llocs": [
-        { "nom": "Stanley Park", "lat": 49.3017, "lon": -123.1417, "ruta": false, "lbl": "l" }
-      ]
+      "llocs": []
     }
   ]
 };

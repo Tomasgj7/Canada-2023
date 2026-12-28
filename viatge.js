@@ -3,11 +3,14 @@
 //  Cada parada té: nom, dies, durada, descripcio i "llocs" (punts petits
 //  dins la parada; "ruta": true vol dir que hi vam anar amb l'autocaravana).
 //  Els mapes per imprimir NO llegeixen aquest fitxer (usen data/parades_impres.json).
+//  "nuvol" és el Cloud name de Cloudinary, on es guarden les fotos. Si és buit,
+//  les fotos es queden només al navegador de cadascú.
 //  Important: mantén les cometes "..." i les comes; és format JSON.
 // =====================================================================
 window.VIATGE = {
   "titol": "CANADÀ, ROCKIES",
   "subtitol": "Estiu 2023",
+  "nuvol": "",
   "parades": [
     {
       "n": 1, "nom": "Calgary", "regio": "Alberta", "lat": 51.0447, "lon": -114.0719, "lbl": "r",

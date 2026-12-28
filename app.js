@@ -1,8 +1,7 @@
 {
 // ---------------------------------------------------------------
-// Magatzem de fotos. PROTOTIP: les fotos es guarden al navegador
-// (IndexedDB), només en aquest dispositiu. Per a la versió final
-// es canviarà aquest bloc per un servei al núvol, sense tocar la resta.
+// Fotos guardades al navegador (IndexedDB). Només s'hi guarden fotos si
+// no hi ha cap núvol configurat a viatge.js; si n'hi ha, van a Cloudinary.
 // ---------------------------------------------------------------
 const DB = (() => {
   let dbp;
@@ -23,6 +22,74 @@ const V = window.VIATGE, P = V.parades, R = window.RUTA;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const km = (a, b) => { const r = Math.PI / 180, x = (b[1] - a[1]) * r * Math.cos((a[0] + b[0]) * r / 2), y = (b[0] - a[0]) * r; return Math.hypot(x, y) * 6371; };
+
+// ---------------------------------------------------------------
+// Núvol (Cloudinary). Cada foto porta una etiqueta per parada i les seves
+// dades (lloc, data, posició) al "context". El codi per afegir fotos és el nom
+// de l'upload preset: NO s'escriu aquí, perquè aquest fitxer és públic.
+// ---------------------------------------------------------------
+const NV = (V.nuvol || '').trim(), TAG = 'canada2023';
+const Nuvol = {
+  tag: f => `${TAG}-${f.parada ? 'p' + f.parada : 'cami'}`,
+  url: (f, t) => `https://res.cloudinary.com/${NV}/image/upload/${t}/v${f.v}/${f.id}`,
+  foto(r) { // converteix un recurs de Cloudinary en una foto de la web
+    const c = r.context?.custom || {}, n = x => x != null && x !== '' && isFinite(x) ? +x : null;
+    if (!/^[\w\-/.]+$/.test(r.public_id) || !/^\w+$/.test(r.format || '')) return null;
+    const f = { id: r.public_id, v: +r.version, format: r.format, nuvol: true, nom: c.nom || 'foto', data: c.data || '', lat: n(c.lat), lon: n(c.lon), parada: n(c.parada), lloc: c.lloc || null, punt: c.punt || null };
+    if (f.parada && !P.some(p => p.n === f.parada)) return null;
+    if (f.punt) { f.q = { id: f.punt, nom: c.pnom || 'Pel camí', lat: n(c.plat), lon: n(c.plon), entre: c.pentre || '' }; if (f.q.lat == null || f.q.lon == null) return null; }
+    return f.parada || f.punt ? f : null;
+  },
+  async llista() {
+    const tags = [...P.map(p => 'p' + p.n), 'cami'];
+    const tot = await Promise.all(tags.map(async t => {
+      const r = await fetch(`https://res.cloudinary.com/${NV}/image/list/${TAG}-${t}.json`, { cache: 'no-cache' });
+      if (r.status === 404) return []; // encara no hi ha cap foto en aquesta parada
+      if (!r.ok) throw new Error('llista ' + r.status);
+      return (await r.json()).resources || [];
+    }));
+    const l = new Map(tot.flat().map(this.foto).filter(Boolean).map(f => [f.id, f]));
+    for (const f of this.recents()) {
+      if (l.has(f.id)) Object.assign(l.get(f.id), { token: f.token, pujada: f.pujada }); // encara es pot esborrar
+      else if (Date.now() - f.pujada < 3 * 60e3) l.set(f.id, f); // la llista triga fins a 60 s a refrescar-se
+    }
+    return [...l.values()];
+  },
+  recents(nova, treu) {
+    let l = []; try { l = JSON.parse(localStorage.getItem('fotos-recents') || '[]'); } catch (_) { }
+    l = l.filter(f => Date.now() - f.pujada < 10 * 60e3 && f.id !== treu); if (nova) l.push(nova);
+    try { localStorage.setItem('fotos-recents', JSON.stringify(l)); } catch (_) { }
+    return l;
+  },
+  async puja(f, fitxer) {
+    const q = f.punt && punts.find(x => x.id === f.punt);
+    const c = { nom: f.nom, data: f.data, lat: f.lat, lon: f.lon, parada: f.parada, lloc: f.lloc, punt: f.punt, pnom: q?.nom, plat: q?.lat, plon: q?.lon, pentre: q?.entre };
+    const d = new FormData();
+    d.append('file', fitxer, f.nom); d.append('upload_preset', codi); d.append('tags', this.tag(f));
+    d.append('context', Object.entries(c).filter(([, v]) => v != null && v !== '').map(([k, v]) => k + '=' + String(v).replace(/[|=\\]/g, '\\$&')).join('|'));
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${NV}/image/upload`, { method: 'POST', body: d });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error?.message || 'error ' + r.status); e.codi = /preset/i.test(e.message); throw e; }
+    const nova = { ...f, id: j.public_id, v: j.version, format: j.format, nuvol: true, token: j.delete_token, pujada: Date.now(), q: q ? { ...q } : undefined };
+    delete nova.blob; delete nova.thumb; this.recents(nova); return nova;
+  },
+  potEsborrar: f => f.token && Date.now() - f.pujada < 9.5 * 60e3, // Cloudinary només ho permet 10 minuts
+  async esborra(f) {
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${NV}/delete_by_token`, { method: 'POST', body: new URLSearchParams({ token: f.token }) });
+    if (!r.ok) throw new Error('esborra ' + r.status); this.recents(null, f.id);
+  },
+};
+let codi = ''; try { codi = localStorage.getItem('codi-fotos') || ''; } catch (_) { }
+function desaCodi(c) { codi = c; try { c ? localStorage.setItem('codi-fotos', c) : localStorage.removeItem('codi-fotos'); } catch (_) { } }
+{ // el QR de l'àlbum pot portar el codi: .../Canada-2023/#codi-xxxx
+  const m = location.hash.match(/^#codi-([\w-]+)$/);
+  if (m) { desaCodi(m[1]); history.replaceState(null, '', location.pathname + location.search); }
+}
+function demanaCodi(text) {
+  $('tCodi').textContent = text || 'Només cal posar-lo un cop en aquest dispositiu.'; $('iCodi').value = ''; $('dCodi').returnValue = ''; $('dCodi').showModal();
+  return new Promise(ok => $('dCodi').addEventListener('close', () => { const c = $('dCodi').returnValue === 'ok' && $('iCodi').value.trim(); if (c) desaCodi(c); ok(!!c); }, { once: true }));
+}
+
 let fotos = [], punts = [], urls = new Map(), actiu = null, modePunt = false, desti = null;
 
 $('titol').textContent = V.titol;
@@ -65,8 +132,8 @@ for (const p of P) for (const l of p.llocs) {
 const capaFotos = L.layerGroup().addTo(map);
 
 // ---------------- llistat ----------------
-const url = f => { if (!urls.has(f.id + 't')) urls.set(f.id + 't', URL.createObjectURL(f.thumb)); return urls.get(f.id + 't'); };
-const urlGran = f => { if (!urls.has(f.id)) urls.set(f.id, URL.createObjectURL(f.blob)); return urls.get(f.id); };
+const url = f => { if (f.nuvol) return Nuvol.url(f, 'c_fill,g_auto,w_420,h_420,q_auto,f_auto'); if (!urls.has(f.id + 't')) urls.set(f.id + 't', URL.createObjectURL(f.thumb)); return urls.get(f.id + 't'); };
+const urlGran = f => { if (f.nuvol) return Nuvol.url(f, 'c_limit,w_2400,h_2400,q_auto:good,f_auto'); if (!urls.has(f.id)) urls.set(f.id, URL.createObjectURL(f.blob)); return urls.get(f.id); };
 const deParada = n => fotos.filter(f => f.parada === n).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
 const dePunt = id => fotos.filter(f => f.punt === id);
 const deLloc = (n, nom) => fotos.filter(f => f.parada === n && f.lloc === nom).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
@@ -74,6 +141,8 @@ const icCam = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 
 function llista() {
   let h = '', reg = '';
+  const locals = NV ? fotos.filter(f => !f.nuvol).length : 0;
+  if (locals) h += `<div class="local">${locals === 1 ? 'Hi ha <b>1 foto</b> guardada' : `Hi ha <b>${locals} fotos</b> guardades`} només en aquest navegador. Els altres no ${locals === 1 ? 'la' : 'les'} veuen.<br><button class="btn pri" id="bPujaLocals">Puja-${locals === 1 ? 'la' : 'les'} al núvol</button></div>`;
   for (const p of P) {
     if (p.regio !== reg) { reg = p.regio; h += `<div class="regio">${esc(reg)}</div>`; }
     const fs = deParada(p.n);
@@ -85,6 +154,7 @@ function llista() {
     for (const q of punts) h += `<button class="par" data-q="${esc(q.id)}"><span class="num" style="background:#f6b73c">•</span><span class="nom">${esc(q.nom)}</span><span class="cnt">${icCam}${dePunt(q.id).length}</span></button>`;
   }
   $('cos').innerHTML = h;
+  if (locals) $('bPujaLocals').onclick = pujaLocals;
   $('sF').textContent = fotos.length;
   // fotos amb ubicació pròpia (fora d'una parada): miniatures al mapa
   capaFotos.clearLayers();
@@ -145,10 +215,10 @@ function obrePunt(id) {
     <p class="meta">${esc(q.entre || '')}</p>
     ${galeria(fs)}
     <div class="drop" id="drop">Arrossega fotos aquí o<br><button class="btn pri" id="dAfegeix">${icCam}Afegeix fotos</button></div>
-    <div class="nav"><button class="btn" id="dEsbPunt">Esborra aquest punt</button></div><div style="height:24px"></div>`;
+    <div class="nav">${fs.some(f => f.nuvol) ? '' : '<button class="btn" id="dEsbPunt">Esborra aquest punt</button>'}</div><div style="height:24px"></div>`;
   mostraDetall(fs);
   $('dAfegeix').onclick = () => tria({ punt: id });
-  $('dEsbPunt').onclick = async () => { for (const f of fs) await DB.treu('fotos', f.id); await DB.treu('punts', id); await carrega(); torna(); };
+  if ($('dEsbPunt')) $('dEsbPunt').onclick = async () => { if (fs.length && !confirm('Vols esborrar aquest punt i les seves fotos?')) return; for (const f of fs) await DB.treu('fotos', f.id); await DB.treu('punts', id); await carrega(); torna(); };
   zonaDrop({ punt: id });
   marca(null);
   map.flyTo([q.lat, q.lon], Math.max(map.getZoom(), 12), { duration: 1.2 });
@@ -197,38 +267,76 @@ function trams(lat, lon) { // entre quines parades queda un punt
   return a.n === b.n ? `A la zona de ${a.n}. ${a.nom}` : `Entre ${a.n}. ${a.nom} i ${b.n}. ${b.nom}`;
 }
 
+const plural = (n, u, m) => n === 1 ? '1 ' + u : n + ' ' + m;
 async function afegeix(files, d) {
   files = files.filter(f => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
   if (!files.length) return;
-  let fet = 0, sensePos = 0, errors = 0;
+  if (NV && !codi && !await demanaCodi()) return;
+  let sensePos = 0; const feina = [];
+  avis('Preparant les fotos…', 0);
   for (const file of files) {
-    avis(`Afegint fotos… ${fet + 1} de ${files.length}`, 0);
-    try {
-      let gps = null, data = '';
-      try { gps = await exifr.gps(file); } catch (_) { }
-      try { const ex = await exifr.parse(file, ['DateTimeOriginal']); if (ex?.DateTimeOriginal) data = new Date(ex.DateTimeOriginal).toISOString(); } catch (_) { }
-      const f = { id: crypto.randomUUID(), nom: file.name, data, lat: gps?.latitude ?? null, lon: gps?.longitude ?? null, parada: null, punt: null, afegida: Date.now() };
-      if (d?.parada) { f.parada = d.parada; if (d.lloc) f.lloc = d.lloc; }
-      else if (d?.punt) f.punt = d.punt;
-      else if (f.lat != null) {
-        const m = mesProper(f.lat, f.lon);
-        if (m.d < 12) { f.parada = m.p.n; if (m.lloc && m.d < 3) f.lloc = m.lloc; }
-        else { // foto feta pel camí: crea (o reaprofita) un punt a prop
-          let q = punts.find(q => km([q.lat, q.lon], [f.lat, f.lon]) < 3);
-          if (!q) { q = { id: crypto.randomUUID(), nom: 'Pel camí', lat: f.lat, lon: f.lon, entre: trams(f.lat, f.lon) }; punts.push(q); await DB.posa('punts', q); }
-          f.punt = q.id;
-        }
-      } else { sensePos++; continue; }
-      f.blob = await redueix(file, 2000);
-      f.thumb = await redueix(file, 420);
-      await DB.posa('fotos', f); fotos.push(f); fet++;
-    } catch (e) { console.error(e); errors++; }
+    let gps = null, data = '';
+    try { gps = await exifr.gps(file); } catch (_) { }
+    try { const ex = await exifr.parse(file, ['DateTimeOriginal']); if (ex?.DateTimeOriginal) data = new Date(ex.DateTimeOriginal).toISOString(); } catch (_) { }
+    const f = { id: crypto.randomUUID(), nom: file.name, data, lat: gps?.latitude ?? null, lon: gps?.longitude ?? null, parada: null, punt: null, afegida: Date.now() };
+    if (d?.parada) { f.parada = d.parada; if (d.lloc) f.lloc = d.lloc; }
+    else if (d?.punt) f.punt = d.punt;
+    else if (f.lat != null) {
+      const m = mesProper(f.lat, f.lon);
+      if (m.d < 12) { f.parada = m.p.n; if (m.lloc && m.d < 3) f.lloc = m.lloc; }
+      else { // foto feta pel camí: crea (o reaprofita) un punt a prop
+        let q = punts.find(q => km([q.lat, q.lon], [f.lat, f.lon]) < 3);
+        if (!q) { q = { id: crypto.randomUUID(), nom: 'Pel camí', lat: f.lat, lon: f.lon, entre: trams(f.lat, f.lon) }; punts.push(q); if (!NV) await DB.posa('punts', q); }
+        f.punt = q.id;
+      }
+    } else { sensePos++; continue; }
+    feina.push({ f, file });
   }
+  const r = await processa(feina, NV ? async ({ f, file }) => {
+    // es puja l'original; només es redueix si passa del màxim del pla gratuït (10 MB)
+    const x = file.size > 9.5e6 ? await redueix(file, 4500) : file;
+    fotos.push(await Nuvol.puja(f, x));
+  } : async ({ f, file }) => {
+    f.blob = await redueix(file, 2000); f.thumb = await redueix(file, 420);
+    await DB.posa('fotos', f); fotos.push(f);
+  });
+  punts = punts.filter(q => q.nom !== 'Pel camí' || dePunt(q.id).length); // si no s'ha pujat cap foto, no deixis el punt buit
   refresca();
-  let t = fet === 1 ? '1 foto afegida.' : `${fet} fotos afegides.`;
+  let t = r.fet ? plural(r.fet, 'foto afegida', 'fotos afegides') + '.' : '';
   if (sensePos) t += sensePos === 1 ? ' 1 foto no tenia ubicació: obre la parada i afegeix-la des d\'allà.' : ` ${sensePos} fotos no tenien ubicació: obre la parada i afegeix-les des d'allà.`;
-  if (errors) t += ` ${errors} no s'han pogut llegir (si són HEIC de l'iPhone, prova-ho amb Safari o exporta-les com a JPG).`;
-  avis(t, 7000);
+  avis(t + r.error, r.error ? 12000 : 7000);
+}
+
+// fa la feina de 3 en 3; si el codi no és bo, el torna a demanar
+async function processa(feina, fn) {
+  let fet = 0, atura = false, causa = ''; const falla = []; let cua = [...feina];
+  const treballa = async () => {
+    while (cua.length && !atura) {
+      const x = cua.shift(); avis(`Afegint fotos… ${fet + 1} de ${feina.length}`, 0);
+      try { await fn(x); fet++; }
+      catch (e) { console.error(e); if (e.codi) { atura = true; cua.unshift(x); } else { falla.push(x); causa = e.message; } }
+    }
+  };
+  for (;;) {
+    await Promise.all([1, 2, 3].map(treballa));
+    if (!atura) break;
+    desaCodi(''); $('avis').classList.remove('on');
+    if (!await demanaCodi('Aquest codi no és correcte. Torna-ho a provar.')) { falla.push(...cua); causa = 'falta el codi'; break; }
+    atura = false;
+  }
+  const error = falla.length ? ` ${falla.length === 1 ? '1 foto no s\'ha pogut afegir' : falla.length + ' fotos no s\'han pogut afegir'}: ${falla.slice(0, 3).map(x => x.f.nom).join(', ')}${falla.length > 3 ? '…' : ''} (${causa}). Torna-ho a provar.` : '';
+  return { fet, error };
+}
+
+// passa al núvol les fotos que només eren en aquest navegador; cada còpia local s'esborra quan la seva ja és a dalt
+async function pujaLocals() {
+  if (!codi && !await demanaCodi()) return;
+  $('bPujaLocals').disabled = true;
+  const r = await processa(fotos.filter(f => !f.nuvol).map(f => ({ f })), async ({ f }) => {
+    const nova = await Nuvol.puja(f, f.blob);
+    fotos[fotos.indexOf(f)] = nova; await DB.treu('fotos', f.id);
+  });
+  refresca(); avis((r.fet ? plural(r.fet, 'foto pujada', 'fotos pujades') + ' al núvol.' : '') + r.error, r.error ? 12000 : 7000);
 }
 
 // punt manual al camí
@@ -245,7 +353,8 @@ $('fPunt').onsubmit = async () => {
 let vl = [], vi = 0;
 function visor(l, i) { vl = [...l]; vi = i; $('visor').classList.add('on'); pinta(); $('vTanca').focus(); }
 function pinta() {
-  const f = vl[vi]; $('vImg').src = urlGran(f); posaZoom(1, 0, 0);
+  const f = vl[vi]; fig.classList.add('carrega'); $('vImg').src = urlGran(f); posaZoom(1, 0, 0);
+  $('vEsb').style.display = f.nuvol && !Nuvol.potEsborrar(f) ? 'none' : '';
   const nomP = P.find(p => p.n === f.parada)?.nom;
   const lloc = f.parada ? (f.lloc && f.lloc !== nomP ? f.lloc + ' · ' : '') + nomP : punts.find(q => q.id === f.punt)?.nom;
   $('vTxt').textContent = `${vi + 1} / ${vl.length} · ${lloc || ''}${f.data ? ' · ' + new Date(f.data).toLocaleDateString('ca', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}`;
@@ -255,7 +364,8 @@ $('vAnt').onclick = () => mou(-1); $('vSeg').onclick = () => mou(1);
 $('vTanca').onclick = () => $('visor').classList.remove('on');
 $('vEsb').onclick = async () => {
   if (!confirm('Vols esborrar aquesta foto?')) return;
-  const f = vl[vi]; await DB.treu('fotos', f.id); fotos = fotos.filter(x => x.id !== f.id); vl.splice(vi, 1);
+  const f = vl[vi];
+  try { f.nuvol ? await Nuvol.esborra(f) : await DB.treu('fotos', f.id); } catch (e) { console.error(e); alert('No s\'ha pogut esborrar la foto.'); return; } fotos = fotos.filter(x => x.id !== f.id); vl.splice(vi, 1);
   if (!vl.length) $('visor').classList.remove('on'); else { vi = Math.min(vi, vl.length - 1); pinta(); }
   refresca();
 };
@@ -274,6 +384,7 @@ function zoomA(k, cx, cy) { // manté fix el punt de la foto que hi ha sota (cx,
   const b = fig.getBoundingClientRect(), px = cx - b.left - b.width / 2, py = cy - b.top - b.height / 2;
   k = Math.min(6, Math.max(1, k)); posaZoom(k, px - (px - zx) * k / zk, py - (py - zy) * k / zk);
 }
+$('vImg').onload = () => { fig.classList.remove('carrega'); posaZoom(zk, zx, zy); };
 const alCentre = m => { const b = fig.getBoundingClientRect(); zoomA(zk * m, b.left + b.width / 2, b.top + b.height / 2); };
 $('vMes').onclick = () => alCentre(1.6); $('vMenys').onclick = () => alCentre(1 / 1.6);
 fig.addEventListener('wheel', e => { e.preventDefault(); zoomA(zk * Math.exp(-e.deltaY / 300), e.clientX, e.clientY); }, { passive: false });
@@ -302,16 +413,24 @@ fig.addEventListener('pointerup', deixa); fig.addEventListener('pointercancel', 
 addEventListener('resize', () => posaZoom(zk, zx, zy));
 
 // descàrrega: a l'iPhone obre el menú de compartir («Desa la imatge»); a la resta, baixa el fitxer
+let preparada = null; // foto del núvol ja descarregada, a punt per compartir
 $('vBaixa').onclick = async () => {
-  const f = vl[vi], nom = (f.nom || 'foto').replace(/\.[^.]+$/, '') + '.jpg';
+  const f = vl[vi], base = (f.nom || 'foto').replace(/\.[^.]+$/, ''), jpg = !f.nuvol || !/^(jpg|jpeg|png|webp)$/.test(f.format), nom = base + '.' + (jpg ? 'jpg' : f.format);
+  // al núvol hi ha l'original; els HEIC es baixen com a JPG perquè s'obrin a tot arreu
+  const orig = f.nuvol && Nuvol.url(f, (jpg ? 'f_jpg,q_95/' : '') + 'fl_attachment:' + (base.normalize('NFD').replace(/[^\w-]+/g, '_') || 'foto')) + '.' + (jpg ? 'jpg' : f.format);
   const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  if (iOS) {
-    const file = new File([f.blob], nom, { type: 'image/jpeg' });
-    if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  if (iOS && navigator.canShare) {
+    try {
+      let blob = f.blob;
+      if (f.nuvol) { if (preparada?.id !== f.id) { const r = await fetch(orig); if (!r.ok) throw new Error(r.status); preparada = { id: f.id, blob: await r.blob() }; } blob = preparada.blob; }
+      const file = new File([blob], nom, { type: blob.type || 'image/jpeg' });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      if (e.name === 'NotAllowedError' && preparada?.id === f.id) { $('vTxt').textContent = 'Foto a punt: torna a tocar «Descarrega».'; return; }
     }
   }
-  const a = document.createElement('a'); a.href = urlGran(f); a.download = nom; document.body.append(a); a.click(); a.remove();
+  const a = document.createElement('a'); a.href = orig || urlGran(f); a.download = nom; document.body.append(a); a.click(); a.remove();
 };
 addEventListener('keydown', e => {
   if (!$('visor').classList.contains('on')) return;
@@ -320,9 +439,15 @@ addEventListener('keydown', e => {
 
 // ---------------- inici ----------------
 async function carrega() {
-  try { [fotos, punts] = await Promise.all([DB.totes('fotos'), DB.totes('punts')]); }
-  catch (e) { fotos = []; punts = []; avis('Aquest navegador no deixa guardar fotos (mode privat?).', 6000); }
-  llista();
+  let loc = [], pl = [], nuv = fotos.filter(f => f.nuvol);
+  try { [loc, pl] = await Promise.all([DB.totes('fotos'), DB.totes('punts')]); }
+  catch (e) { if (!NV) avis('Aquest navegador no deixa guardar fotos (mode privat?).', 6000); }
+  const munta = () => { fotos = [...nuv, ...loc]; const m = new Map(pl.map(q => [q.id, q])); for (const f of nuv) if (f.q && !m.has(f.q.id)) m.set(f.q.id, f.q); punts = [...m.values()]; };
+  munta(); llista();
+  if (!NV) return;
+  try { nuv = await Nuvol.llista(); munta(); refresca(); }
+  catch (e) { console.error(e); avis(/llista 40[13]/.test(e.message) ? 'El núvol no deixa llegir la llista de fotos: cal desmarcar «Resource list» a Cloudinary.' : 'No s\'han pogut carregar les fotos del núvol. Comprova la connexió i recarrega la pàgina.', 12000); }
 }
+$('cCancel').onclick = () => $('dCodi').close('');
 carrega();
 }

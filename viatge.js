@@ -10,7 +10,7 @@
 window.VIATGE = {
   "titol": "CANADÀ, ROCKIES",
   "subtitol": "Estiu 2023",
-  "nuvol": "",
+  "nuvol": "wmjhqads",
   "parades": [
     {
       "n": 1, "nom": "Calgary", "regio": "Alberta", "lat": 51.0447, "lon": -114.0719, "lbl": "r",

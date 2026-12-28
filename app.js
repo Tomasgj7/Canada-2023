@@ -41,13 +41,14 @@ const Nuvol = {
     return f.parada || f.punt ? f : null;
   },
   async llista() {
-    const tags = [...P.map(p => 'p' + p.n), 'cami'];
+    const tags = [...P.map(p => 'p' + p.n), 'cami', 'tret'];
     const tot = await Promise.all(tags.map(async t => {
       const r = await fetch(`https://res.cloudinary.com/${NV}/image/list/${TAG}-${t}.json`, { cache: 'no-cache' });
       if (r.status === 404) return []; // encara no hi ha cap foto en aquesta parada
       if (!r.ok) throw new Error('llista ' + r.status);
       return (await r.json()).resources || [];
     }));
+    trets = new Set(tot.pop().map(r => r.context?.custom?.punt).filter(Boolean)); nuvolLlegit = true;
     const l = new Map(tot.flat().map(this.foto).filter(Boolean).map(f => [f.id, f]));
     for (const f of this.recents()) {
       if (l.has(f.id)) Object.assign(l.get(f.id), { token: f.token, pujada: f.pujada }); // encara es pot esborrar
@@ -73,12 +74,31 @@ const Nuvol = {
     const nova = { ...f, id: j.public_id, v: j.version, format: j.format, nuvol: true, token: j.delete_token, pujada: Date.now(), q: q ? { ...q } : undefined };
     delete nova.blob; delete nova.thumb; this.recents(nova); return nova;
   },
+  // Des de la web Cloudinary no deixa esborrar fotos antigues. Per treure un punt per a tothom s'hi puja una
+  // marca (imatge d'un píxel) que diu quin punt s'amaga. Per recuperar-lo: esborra la marca a la Media Library.
+  async treuPunt(q) {
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const d = new FormData();
+    d.append('file', await new Promise(ok => c.toBlob(ok, 'image/png')), 'punt-esborrat.png'); d.append('upload_preset', codi); d.append('tags', TAG + '-tret');
+    d.append('context', `punt=${q.id}|nom=${('Punt esborrat: ' + q.nom).replace(/[|=\\]/g, '\\$&')}`);
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${NV}/image/upload`, { method: 'POST', body: d });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error?.message || 'error ' + r.status); e.codi = /preset/i.test(e.message); throw e; }
+    this.trets(q.id);
+  },
+  trets(nou) { // esborrats fa poc en aquest dispositiu (la llista del núvol triga fins a 60 s)
+    let l = []; try { l = JSON.parse(localStorage.getItem('punts-trets') || '[]'); } catch (_) { }
+    l = l.filter(x => Date.now() - x.t < 10 * 60e3); if (nou) l.push({ id: nou, t: Date.now() });
+    try { localStorage.setItem('punts-trets', JSON.stringify(l)); } catch (_) { }
+    return l.map(x => x.id);
+  },
   potEsborrar: f => f.token && Date.now() - f.pujada < 9.5 * 60e3, // Cloudinary només ho permet 10 minuts
   async esborra(f) {
     const r = await fetch(`https://api.cloudinary.com/v1_1/${NV}/delete_by_token`, { method: 'POST', body: new URLSearchParams({ token: f.token }) });
     if (!r.ok) throw new Error('esborra ' + r.status); this.recents(null, f.id);
   },
 };
+let trets = new Set(), nuvolLlegit = false; // punts esborrats per a tothom
 let codi = ''; try { codi = localStorage.getItem('codi-fotos') || ''; } catch (_) { }
 function desaCodi(c) { codi = c; try { c ? localStorage.setItem('codi-fotos', c) : localStorage.removeItem('codi-fotos'); } catch (_) { } }
 { // el QR de l'àlbum pot portar el codi: .../Canada-2023/#codi-xxxx
@@ -143,26 +163,22 @@ function llista() {
   let h = '', reg = '';
   const locals = NV ? fotos.filter(f => !f.nuvol).length : 0;
   if (locals) h += `<div class="local">${locals === 1 ? 'Hi ha <b>1 foto</b> guardada' : `Hi ha <b>${locals} fotos</b> guardades`} només en aquest navegador. Els altres no ${locals === 1 ? 'la' : 'les'} veuen.<br><button class="btn pri" id="bPujaLocals">Puja-${locals === 1 ? 'la' : 'les'} al núvol</button></div>`;
+  const enRuta = punts.map(q => ({ q, r: aRuta(q.lat, q.lon) })).sort((a, b) => a.r.t - b.r.t || a.r.i - b.r.i);
   for (const p of P) {
     if (p.regio !== reg) { reg = p.regio; h += `<div class="regio">${esc(reg)}</div>`; }
     const fs = deParada(p.n);
     h += `<button class="par" data-n="${p.n}"><span class="num">${p.n}</span><span><span class="nom">${esc(p.nom)}</span>${p.dies ? `<small>${esc(p.dies)} · ${esc(p.durada)}</small>` : ''}</span>
       ${fs.length ? `<span class="thumbs">${fs.slice(0, 2).map(f => `<img src="${url(f)}" alt="">`).join('')}</span>` : ''}</button>`;
-  }
-  if (punts.length) {
-    h += `<div class="regio">Punts al camí</div>`;
-    for (const q of punts) h += `<button class="par" data-q="${esc(q.id)}"><span class="num" style="background:#f6b73c">•</span><span class="nom">${esc(q.nom)}</span><span class="cnt">${icCam}${dePunt(q.id).length}</span></button>`;
+    for (const { q, r } of enRuta) if (r.de === p.n) h += `<button class="par petit" data-q="${esc(q.id)}"><span class="punt"></span><span class="nom">${esc(q.nom)}</span><span class="cnt">${icCam}${dePunt(q.id).length}</span></button>`;
   }
   $('cos').innerHTML = h;
   if (locals) $('bPujaLocals').onclick = pujaLocals;
   $('sF').textContent = fotos.length;
-  // fotos amb ubicació pròpia (fora d'una parada): miniatures al mapa
+  // punts al camí: rodones vermelles petites sobre la ruta
   capaFotos.clearLayers();
   for (const q of punts) {
-    const fs = dePunt(q.id);
-    const html = fs.length ? `<div class="ph" style="background-image:url(${url(fs[0])})"></div>` : '<div class="pin"></div>';
-    L.marker([q.lat, q.lon], { icon: L.divIcon({ className: '', html, iconSize: [38, 38], iconAnchor: [19, 19] }) })
-      .bindTooltip(esc(q.nom), { className: 'lbl', direction: 'top', offset: [0, -18] }).on('click', () => obrePunt(q.id)).addTo(capaFotos);
+    L.marker(posPunt(q), { icon: L.divIcon({ className: '', html: '<div class="tocpunt"><span class="punt"></span></div>', iconSize: [28, 28], iconAnchor: [14, 14] }), zIndexOffset: 400, title: q.nom })
+      .bindTooltip(esc(q.nom), { className: 'lbl petit', direction: 'top', offset: [0, -7] }).on('click', () => obrePunt(q.id)).addTo(capaFotos);
   }
 }
 $('cos').addEventListener('click', e => { const b = e.target.closest('.par'); if (!b) return; b.dataset.n ? obre(+b.dataset.n) : obrePunt(b.dataset.q); });
@@ -211,17 +227,35 @@ function obrePunt(id) {
   const fs = dePunt(id);
   $('detall').innerHTML = `
     <div class="top"><button class="btn" id="dTorna"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 5l-7 7 7 7"/></svg>Tota la ruta</button><span class="meta">Punt al camí</span></div>
-    <h2><span class="num" style="background:#f6b73c">•</span>${esc(q.nom)}</h2>
+    <h2 class="petit"><span class="punt"></span>${esc(q.nom)}</h2>
     <p class="meta">${esc(q.entre || '')}</p>
     ${galeria(fs)}
     <div class="drop" id="drop">Arrossega fotos aquí o<br><button class="btn pri" id="dAfegeix">${icCam}Afegeix fotos</button></div>
-    <div class="nav">${fs.some(f => f.nuvol) ? '' : '<button class="btn" id="dEsbPunt">Esborra aquest punt</button>'}</div><div style="height:24px"></div>`;
+    <div class="nav"><button class="btn" id="dEsbPunt">Esborra aquest punt</button></div><div style="height:24px"></div>`;
   mostraDetall(fs);
   $('dAfegeix').onclick = () => tria({ punt: id });
-  if ($('dEsbPunt')) $('dEsbPunt').onclick = async () => { if (fs.length && !confirm('Vols esborrar aquest punt i les seves fotos?')) return; for (const f of fs) await DB.treu('fotos', f.id); await DB.treu('punts', id); await carrega(); torna(); };
+  $('dEsbPunt').onclick = () => esborraPunt(q, fs);
   zonaDrop({ punt: id });
   marca(null);
-  map.flyTo([q.lat, q.lon], Math.max(map.getZoom(), 12), { duration: 1.2 });
+  map.flyTo(posPunt(q), Math.max(map.getZoom(), 12), { duration: 1.2 });
+}
+async function esborraPunt(q, fs) {
+  const n = fs.length;
+  if (!confirm(`Vols esborrar el punt «${q.nom}»?` + (n ? ` ${n === 1 ? 'La foto que hi ha també desapareixerà' : `Les ${n} fotos que hi ha també desapareixeran`} de la web.` : ''))) return;
+  $('dEsbPunt').disabled = true;
+  try {
+    if (NV && (!nuvolLlegit || fs.some(f => f.nuvol))) {
+      if (!codi && !await demanaCodi()) return;
+      for (;;) {
+        try { await Nuvol.treuPunt(q); break; }
+        catch (e) { if (!e.codi) throw e; desaCodi(''); if (!await demanaCodi('Aquest codi no és correcte. Torna-ho a provar.')) return; }
+      }
+    }
+    try { for (const f of fs) if (!f.nuvol) await DB.treu('fotos', f.id); await DB.treu('punts', q.id); } catch (e) { if (!NV) throw e; }
+    punts = punts.filter(x => x.id !== q.id); fotos = fotos.filter(f => f.punt !== q.id);
+    torna(); llista(); avis('Punt esborrat.');
+  } catch (e) { console.error(e); avis('No s\'ha pogut esborrar el punt. Comprova la connexió i torna-ho a provar.', 8000); }
+  finally { if ($('dEsbPunt')) $('dEsbPunt').disabled = false; }
 }
 const galeria = fs => fs.length ? `<div class="galeria">${fs.map((f, i) => `<button data-i="${i}" aria-label="Obre la foto ${i + 1}"><img src="${url(f)}" alt="" loading="lazy"></button>`).join('')}</div>` : '';
 function mostraDetall(fs) {
@@ -260,6 +294,20 @@ function mesProper(lat, lon) {
   for (const p of P) for (const q of [p, ...p.llocs]) { const d = km([lat, lon], [q.lat, q.lon]); if (!best || d < best.d) best = { p, d, lloc: q === p ? null : q.nom }; }
   return best;
 }
+// punt de la ruta més proper: tram (t), posició dins el tram (i) i coordenades sobre la línia vermella (c)
+function aRuta(lat, lon) {
+  let best = null; const kx = Math.cos(lat * Math.PI / 180);
+  R.forEach((f, t) => {
+    for (let j = 1; j < f.c.length; j++) {
+      const [a, b] = [f.c[j - 1], f.c[j]], ux = (b[1] - a[1]) * kx, uy = b[0] - a[0], vx = (lon - a[1]) * kx, vy = lat - a[0];
+      const k = Math.min(1, Math.max(0, (ux * vx + uy * vy) / (ux * ux + uy * uy || 1))), d = Math.hypot(vx - k * ux, vy - k * uy) * 111.2;
+      if (!best || d < best.d) best = { d, t, i: j - 1 + k, de: f.de, c: [a[0] + k * uy, a[1] + k * (b[1] - a[1])] };
+    }
+  });
+  return best;
+}
+// si és a menys de 5 km de la ruta es dibuixa a sobre de la línia; si és més lluny, al seu lloc real
+const posPunt = q => { const r = aRuta(q.lat, q.lon); return r.d < 5 ? r.c : [q.lat, q.lon]; };
 function trams(lat, lon) { // entre quines parades queda un punt
   let best = null;
   for (const f of R) for (const c of f.c) { const d = km([lat, lon], c); if (!best || d < best.d) best = { f, d }; }
@@ -442,7 +490,8 @@ async function carrega() {
   let loc = [], pl = [], nuv = fotos.filter(f => f.nuvol);
   try { [loc, pl] = await Promise.all([DB.totes('fotos'), DB.totes('punts')]); }
   catch (e) { if (!NV) avis('Aquest navegador no deixa guardar fotos (mode privat?).', 6000); }
-  const munta = () => { fotos = [...nuv, ...loc]; const m = new Map(pl.map(q => [q.id, q])); for (const f of nuv) if (f.q && !m.has(f.q.id)) m.set(f.q.id, f.q); punts = [...m.values()]; };
+  const munta = () => { fotos = [...nuv, ...loc]; const m = new Map(pl.map(q => [q.id, q])); for (const f of nuv) if (f.q && !m.has(f.q.id)) m.set(f.q.id, f.q); punts = [...m.values()];
+    const fora = new Set([...trets, ...Nuvol.trets()]); punts = punts.filter(q => !fora.has(q.id)); fotos = fotos.filter(f => !fora.has(f.punt)); };
   munta(); llista();
   if (!NV) return;
   try { nuv = await Nuvol.llista(); munta(); refresca(); }
